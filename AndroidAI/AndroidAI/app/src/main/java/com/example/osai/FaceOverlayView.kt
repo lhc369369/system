@@ -78,14 +78,14 @@ class FaceOverlayView @JvmOverloads constructor(
         fun vx(x: Float): Float = dx + (if (mirrored) (imageWidth - x) else x) * scale
         fun vy(y: Float): Float = dy + y * scale
 
-        val color = when (captionState) {
-            1 -> Color.parseColor("#3FB950")
-            2 -> Color.parseColor("#F85149")
-            else -> Color.parseColor("#D29922")
-        }
-        boxPaint.color = color
-
+        val pad = 10f
         for (face in faces) {
+            // 每张脸按自己的活体/身份状态着色和标注
+            boxPaint.color = when (face.liveState) {
+                1 -> Color.parseColor("#3FB950")
+                2 -> Color.parseColor("#F85149")
+                else -> Color.parseColor("#D29922")
+            }
             val left = min(vx(face.x1), vx(face.x2))
             val right = max(vx(face.x1), vx(face.x2))
             val top = vy(face.y1)
@@ -97,14 +97,14 @@ class FaceOverlayView @JvmOverloads constructor(
                 canvas.drawCircle(vx(face.landmarks[i]), vy(face.landmarks[i + 1]), 6f, pointPaint)
                 i += 2
             }
-        }
 
-        caption?.let { text ->
-            val face = faces.maxByOrNull { it.width * it.height } ?: return
-            val left = min(vx(face.x1), vx(face.x2))
-            val top = vy(face.y1)
+            val text = when {
+                face.liveState == 2 -> "疑似攻击 ${"%.2f".format(face.liveReal)}"
+                face.liveState == 1 && face.label != null -> "${face.label} ${"%.2f".format(face.similarity)}"
+                face.liveState == 1 -> "真人 ${"%.2f".format(face.liveReal)}"
+                else -> "活体确认中…"
+            }
             val textWidth = textPaint.measureText(text)
-            val pad = 10f
             val boxTop = (top - textPaint.textSize - pad * 2).coerceAtLeast(0f)
             canvas.drawRect(left, boxTop, left + textWidth + pad * 2, boxTop + textPaint.textSize + pad * 2, textBg)
             canvas.drawText(text, left + pad, boxTop + textPaint.textSize + pad * 0.4f, textPaint)

@@ -36,7 +36,7 @@ APK 约 85 MB(含三个 ONNX 模型与 ONNX Runtime)。
 | 前摄预览 | CameraX,权限/旋转/生命周期处理,前摄镜像绘制 |
 | 人脸检测 | SCRFD-500M(INSIGHTFACE buffalo_s),输出框 + 5 关键点 + 置信度 |
 | 人脸对齐 | 5 点相似变换到 ArcFace 112×112 模板 |
-| 人脸识别 | EdgeFace-xs(gamma=0.6),512 维特征,余弦相似度,阈值 0.45 |
+| 人脸识别 | EdgeFace-s(gamma=0.5),512 维特征,余弦相似度;仅活体确认为真人后才显示身份;注册取最近 8 帧平均、识别取最近 5 帧平均,阈值 0.40(迟滞 0.05) |
 | 活体检测 | MiniFASNetV2(80×80),3 类输出,5 帧投票稳定 |
 | 注册 / 删除 | 人脸特征存应用私有目录 `faces.json`,同名覆盖 |
 | 双进程 | 推理服务运行在 `:inference`,AIDL/Binder |
@@ -71,11 +71,11 @@ CameraX ImageAnalysis (camera-analyzer 线程)
 | 文件 | 来源 | 大小 | 说明 |
 |---|---|---|---|
 | `scrfd.onnx` | InsightFace buffalo_s → HF `immich-app/buffalo_s` `detection/model.onnx` | 2.5 MB | SCRFD-500M,输入动态(实际用 320) |
-| `edgeface.onnx` | `otroshi/edgeface` `edgeface_xs_gamma_06.pt` 导出 | 7.0 MB | 输入 1×3×112×112,输出 512 维 |
+| `edgeface.onnx` | `otroshi/edgeface` `edgeface_s_gamma_05.pt` 导出 | 14.8 MB | 输入 1×3×112×112,输出 512 维 |
 | `minifasnet.onnx` | `minivision-ai/Silent-Face-Anti-Spoofing` `2.7_80x80_MiniFASNetV2.pth` 导出 | 1.7 MB | 输入 1×3×80×80,0–255 BGR |
 
 导出脚本在 `tools/export/`:
-`export_edgeface.py`、`export_minifasnet.py`、`inspect_models.py`、`validate_pipeline.py`。
+`export_edgeface.py`(XS 旧版)、`export_edgeface_s.py`(S 现用)、`export_minifasnet.py`、`inspect_models.py`、`validate_pipeline.py`。
 
 原始权重放在 `_models_raw/`(不参与构建,可按需删除)。
 
@@ -105,7 +105,8 @@ CameraX ImageAnalysis (camera-analyzer 线程)
 ## 已知限制
 
 - 活体对强逆光/过曝、屏幕翻拍样本的判断不稳定,需按课程要求采集多轮样本统计。
-- 识别阈值 0.45 仅在本人少量样本上验证,未做大规模标定。
+- 活体未确认为真人时(判定中/疑似攻击/活体开关关闭)不显示身份与相似度,也不允许注册当前人脸。
+- 识别阈值 0.40 仅在本人少量样本上验证,未做大规模标定。
 - NNAPI 只是把 SCRFD 放到加速后端,EdgeFace/MiniFASNet 仍在 CPU。
 - 单进程模式下没有独立推理进程,状态页的"杀死推理进程"不可用。
 

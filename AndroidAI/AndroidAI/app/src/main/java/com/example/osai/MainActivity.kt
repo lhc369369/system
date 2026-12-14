@@ -308,9 +308,9 @@ class MainActivity : AppCompatActivity() {
         overlayView.caption = when {
             result.error != null -> null
             result.liveState == 2 -> "疑似攻击 ${"%.2f".format(result.liveReal)}"
-            result.label != null -> "${result.label} ${"%.2f".format(result.similarity)}"
+            result.liveState == 1 && result.label != null -> "${result.label} ${"%.2f".format(result.similarity)}"
             result.liveState == 1 -> "真人 ${"%.2f".format(result.liveReal)}"
-            result.faces.isNotEmpty() -> "未注册"
+            result.faces.isNotEmpty() -> "活体确认中…"
             else -> null
         }
 
@@ -336,12 +336,17 @@ class MainActivity : AppCompatActivity() {
             result.error != null -> "错误:${result.error}"
             result.faces.isEmpty() -> "未检测到人脸 · 请正对镜头"
             else -> buildString {
-                val hasTemplate = result.similarity > 0.001f
-                append("身份 ")
-                when {
-                    result.label != null -> append(result.label).append(" ").append("%.2f".format(result.similarity))
-                    hasTemplate -> append("未知 ").append("%.2f".format(result.similarity))
-                    else -> append("未注册")
+                if (result.liveState != 1) {
+                    // 活体未确认为真人:不展示任何身份/相似度信息
+                    append("身份 已隐藏(需活体确认为真人)")
+                } else {
+                    val hasTemplate = result.similarity > 0.001f
+                    append("身份 ")
+                    when {
+                        result.label != null -> append(result.label).append(" ").append("%.2f".format(result.similarity))
+                        hasTemplate -> append("未知 ").append("%.2f".format(result.similarity))
+                        else -> append("未注册")
+                    }
                 }
                 append(" · 活体 ").append(liveText).append(" ").append("%.2f".format(result.liveReal))
                 append("\n检测 ").append(result.detectMs).append(" · 识别 ").append(result.recognizeMs)
@@ -380,7 +385,7 @@ class MainActivity : AppCompatActivity() {
         val input = EditText(this).apply { hint = "输入姓名" }
         AlertDialog.Builder(this)
             .setTitle("注册当前人脸")
-            .setMessage("请让画面中只有一张清晰的正脸")
+            .setMessage("请让画面中只有一张清晰的正脸,并保持约 1 秒(多帧平均注册)")
             .setView(input)
             .setPositiveButton("注册") { _, _ ->
                 val name = input.text.toString().trim()
@@ -395,7 +400,7 @@ class MainActivity : AppCompatActivity() {
                             when {
                                 result.isFailure -> "注册失败:${result.exceptionOrNull()?.javaClass?.simpleName}"
                                 result.getOrDefault(false) -> "已注册:$name"
-                                else -> "注册失败:当前没有可用的人脸特征"
+                                else -> "注册失败:需先通过活体确认为真人(或未检测到人脸)"
                             }
                         )
                     }

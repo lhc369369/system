@@ -22,15 +22,23 @@ class Detection(
     val score: Float
 )
 
-class EngineOutput(
-    val faces: List<Detection>,
-    val width: Int,
-    val height: Int,
-    val detectMs: Long,
+/** 单张检测脸及其对齐/特征/活体结果,用于多人场景按脸分别处理。 */
+class FaceAnalysis(
+    val detection: Detection,
     val embedding: FloatArray?,
     val alignMs: Long,
     val embedMs: Long,
     val liveProbs: FloatArray?,
+    val liveMs: Long
+)
+
+class EngineOutput(
+    val faces: List<FaceAnalysis>,
+    val width: Int,
+    val height: Int,
+    val detectMs: Long,
+    val alignMs: Long,
+    val embedMs: Long,
     val liveMs: Long,
     val error: String? = null
 )
@@ -45,6 +53,8 @@ class InferenceEngine(private val context: Context) {
         const val DEFAULT_DET_INPUT = 320
         private const val EDGEFACE_SIZE = 112
         private const val LIVENESS_SIZE = 80
+        /** 多人场景最多同时处理的人脸数(按面积取最大的几张)。 */
+        private const val MAX_FACES = 3
         private const val CONF_THRESHOLD = 0.5f
         private const val NMS_THRESHOLD = 0.4f
         private val STRIDES = intArrayOf(8, 16, 32)
@@ -135,53 +145,64 @@ class InferenceEngine(private val context: Context) {
         needLiveness: Boolean
     ): EngineOutput {
         if (loadError != null) {
-            return EngineOutput(emptyList(), 0, 0, 0, null, 0, 0, null, 0, loadError)
+            return EngineOutput(emptyList(), 0, 0, 0, 0, 0, 0, loadError)
         }
         val t0 = SystemClock.elapsedRealtimeNanos()
         val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
-            ?: return EngineOutput(emptyList(), 0, 0, 0, null, 0, 0, null, 0, "JPEG 解码失败")
+            ?: return EngineOutput(emptyList(), 0, 0, 0, 0, 0, 0, "JPEG 解码失败")
         val rgb = bitmapToRgb(bitmap)
         val w = bitmap.width
         val h = bitmap.height
         val decodeMs = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000
 
-        val faces = detect(rgb, w, h)
+        val detected = detect(rgb, w, h)
         val detectMs = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000
-        if (faces.isEmpty()) {
+        if (detected.isEmpty()) {
             logThrottled({ "frame ${w}x$h decode=${decodeMs}ms det=$detectMs ms faces=0" })
-            return EngineOutput(emptyList(), w, h, detectMs, null, 0, 0, null, 0)
+            return EngineOutput(emptyList(), w, h, detectMs, 0, 0, 0)
         }
 
-        // 只处理最大的一张脸
-        val main = faces.maxByOrNull { it.box[2] - it.box[0] }!!
-        var alignMs = 0L
-        var embedMs = 0L
-        var embedding: FloatArray? = null
-        var liveMs = 0L
-        var liveProbs: FloatArray? = null
+        // 多人场景:按面积从大到小处理最多 MAX_FACES 张脸,每张脸各自对齐/取特征/判活体
+        val top = detected.sortedByDescending {
+            (it.box[2] - it.box[0]) * (it.box[3] - it.box[1])
+        }.take(MAX_FACES)
 
-        if (needEmbedding || needLiveness) {
-            val a0 = SystemClock.elapsedRealtimeNanos()
-            val aligned = alignFace(rgb, w, h, main.kps)
-            alignMs = (SystemClock.elapsedRealtimeNanos() - a0) / 1_000_000
-
-            if (needEmbedding) {
-                val e0 = SystemClock.elapsedRealtimeNanos()
-                embedding = extractEmbedding(aligned)
-                embedMs = (SystemClock.elapsedRealtimeNanos() - e0) / 1_000_000
+        val analyses = ArrayList<FaceAnalysis>(top.size)
+        var totalAlign = 0L
+        var totalEmbed = 0L
+        var totalLive = 0L
+        for (d in top) {
+            var alignMs = 0L
+            var embedMs = 0L
+            var liveMs = 0L
+            var embedding: FloatArray? = null
+            var liveProbs: FloatArray? = null
+            if (needEmbedding || needLiveness) {
+                val a0 = SystemClock.elapsedRealtimeNanos()
+                val aligned = alignFace(rgb, w, h, d.kps)
+                alignMs = (SystemClock.elapsedRealtimeNanos() - a0) / 1_000_000
+                if (needEmbedding) {
+                    val e0 = SystemClock.elapsedRealtimeNanos()
+                    embedding = extractEmbedding(aligned)
+                    embedMs = (SystemClock.elapsedRealtimeNanos() - e0) / 1_000_000
+                }
+                if (needLiveness) {
+                    val l0 = SystemClock.elapsedRealtimeNanos()
+                    liveProbs = liveness(rgb, w, h, d.box)
+                    liveMs = (SystemClock.elapsedRealtimeNanos() - l0) / 1_000_000
+                }
             }
-            if (needLiveness) {
-                val l0 = SystemClock.elapsedRealtimeNanos()
-                liveProbs = liveness(rgb, w, h, main.box)
-                liveMs = (SystemClock.elapsedRealtimeNanos() - l0) / 1_000_000
-            }
+            totalAlign += alignMs
+            totalEmbed += embedMs
+            totalLive += liveMs
+            analyses.add(FaceAnalysis(d, embedding, alignMs, embedMs, liveProbs, liveMs))
         }
         logThrottled({
-            "frame ${w}x$h det=$detectMs ms align=$alignMs emb=$embedMs live=$liveMs " +
-                "faces=${faces.size} score=${"%.2f".format(faces[0].score)} " +
-                "liveProbs=${liveProbs?.joinToString(",") { "%.3f".format(it) }}"
+            "frame ${w}x$h det=$detectMs ms faces=${analyses.size} " +
+                "align=$totalAlign emb=$totalEmbed live=$totalLive " +
+                "firstLive=${analyses[0].liveProbs?.joinToString(",") { "%.3f".format(it) }}"
         })
-        return EngineOutput(faces, w, h, detectMs, embedding, alignMs, embedMs, liveProbs, liveMs)
+        return EngineOutput(analyses, w, h, detectMs, totalAlign, totalEmbed, totalLive)
     }
 
     /**
