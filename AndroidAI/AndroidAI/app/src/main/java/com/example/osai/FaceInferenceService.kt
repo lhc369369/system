@@ -43,6 +43,12 @@ class FaceInferenceService : Service() {
             core.setThreadCount(count)
         }
 
+        override fun setDetectorInputSize(size: Int) {
+            core.setDetectorInputSize(size)
+        }
+
+        override fun setDetectorBackend(useNnapi: Boolean): String = core.setDetectorBackend(useNnapi)
+
         override fun getStatus(): String = core.statusLine()
 
         override fun getDebugSnapshot(): String = core.debugSnapshot()

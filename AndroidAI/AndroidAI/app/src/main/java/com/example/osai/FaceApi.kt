@@ -12,6 +12,8 @@ interface FaceApi {
     fun setIdentifyEnabled(enabled: Boolean): Boolean
     fun setLivenessEnabled(enabled: Boolean): Boolean
     fun setThreadCount(count: Int)
+    fun setDetectorInputSize(size: Int)
+    fun setDetectorBackend(useNnapi: Boolean): String
     fun statusLine(): String
     fun debugSnapshot(): String
     fun resetStats()
@@ -27,6 +29,8 @@ class RemoteFaceApi(private val proxy: IFaceInference) : FaceApi {
     override fun setIdentifyEnabled(enabled: Boolean) = proxy.setIdentifyEnabled(enabled)
     override fun setLivenessEnabled(enabled: Boolean) = proxy.setLivenessEnabled(enabled)
     override fun setThreadCount(count: Int) = proxy.setThreadCount(count)
+    override fun setDetectorInputSize(size: Int) = proxy.setDetectorInputSize(size)
+    override fun setDetectorBackend(useNnapi: Boolean): String = proxy.setDetectorBackend(useNnapi)
     override fun statusLine() = proxy.status
     override fun debugSnapshot() = proxy.debugSnapshot
     override fun resetStats() = proxy.resetStats()
@@ -51,6 +55,8 @@ class LocalFaceApi(context: Context) : FaceApi {
         return core.livenessEnabled
     }
     override fun setThreadCount(count: Int) = core.setThreadCount(count)
+    override fun setDetectorInputSize(size: Int) = core.setDetectorInputSize(size)
+    override fun setDetectorBackend(useNnapi: Boolean): String = core.setDetectorBackend(useNnapi)
     override fun statusLine() = core.statusLine()
     override fun debugSnapshot() = core.debugSnapshot()
     override fun resetStats() = core.resetStats()

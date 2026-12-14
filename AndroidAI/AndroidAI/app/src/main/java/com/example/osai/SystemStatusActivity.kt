@@ -47,7 +47,37 @@ class SystemStatusActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.modeButton).setOnClickListener { toggleMode() }
 
+        // 模型侧优化:检测输入分辨率 320 / 256
+        findViewById<Button>(R.id.det320Button).setOnClickListener { setDetInput(320) }
+        findViewById<Button>(R.id.det256Button).setOnClickListener { setDetInput(256) }
+        // 模型侧优化:检测后端 NNAPI / CPU
+        findViewById<Button>(R.id.backendNnapiButton).setOnClickListener { setBackend(true) }
+        findViewById<Button>(R.id.backendCpuButton).setOnClickListener { setBackend(false) }
+        // 系统侧优化:上传帧缩放 100% / 75%
+        findViewById<Button>(R.id.upload100Button).setOnClickListener { setUploadScale(100) }
+        findViewById<Button>(R.id.upload75Button).setOnClickListener { setUploadScale(75) }
+
         handler.post(poll)
+    }
+
+    private fun setDetInput(size: Int) {
+        val api = ApiHolder.current ?: return toast("未连接")
+        runCatching { api.setDetectorInputSize(size) }
+        toast("检测输入分辨率:${size}px")
+    }
+
+    private fun setBackend(useNnapi: Boolean) {
+        val api = ApiHolder.current ?: return toast("未连接")
+        Thread {
+            val actual = runCatching { api.setDetectorBackend(useNnapi) }.getOrNull() ?: "?"
+            runOnUiThread { toast("检测后端:实际使用 $actual") }
+        }.start()
+    }
+
+    private fun setUploadScale(percent: Int) {
+        getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).edit()
+            .putInt(MainActivity.KEY_UPLOAD_SCALE, percent).apply()
+        toast("上传缩放:${percent}%,返回主页后生效")
     }
 
     override fun onDestroy() {
@@ -81,6 +111,8 @@ class SystemStatusActivity : AppCompatActivity() {
             return
         }
         val mode = if (api.isRemote) "双进程(Binder IPC)" else "单进程(基线)"
+        val uploadScale = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+            .getInt(MainActivity.KEY_UPLOAD_SCALE, 100)
         snapshotText.text = buildString {
             appendLine("运行模式    $mode")
             appendLine("应用进程    pid=${android.os.Process.myPid()}")
@@ -93,6 +125,9 @@ class SystemStatusActivity : AppCompatActivity() {
             appendLine("端到端耗时  avg ${json.optLong("avg")}·P50 ${json.optLong("p50")}·P95 ${json.optLong("p95")} ms")
             appendLine("已注册人脸  ${json.optInt("faces")} 人")
             appendLine("识别/活体   ${if (json.optBoolean("identify")) "开" else "关"} / ${if (json.optBoolean("liveness")) "开" else "关"}")
+            appendLine("优化配置    检测 ${json.optInt("detInput")}px · ${json.optString("detBackend")} · 传输 ${uploadScale}%")
+            appendLine("分阶段均值  检测 ${json.optLong("detAvg")}·特征 ${json.optLong("embAvg")}·活体 ${json.optLong("liveAvg")} ms")
+            appendLine("传输数据    JPEG 平均 ${json.optLong("jpegAvg")} B · 编码 ${json.optLong("encodeAvg")} ms")
             val err = json.optString("loadError")
             if (err.isNotEmpty()) appendLine("模型错误    $err")
         }

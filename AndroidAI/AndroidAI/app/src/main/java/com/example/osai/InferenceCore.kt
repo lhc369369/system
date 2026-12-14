@@ -52,6 +52,30 @@ class InferenceCore(context: Context) {
     private var lastEmbedding: FloatArray? = null
     private val liveHistory = ArrayDeque<Int>()
     private val latencyWindow = ArrayDeque<Long>()
+    // 优化实验用:各阶段耗时、JPEG 编码耗时与大小(滚动窗口)
+    private val detectWindow = ArrayDeque<Long>()
+    private val embedWindow = ArrayDeque<Long>()
+    private val liveWindow = ArrayDeque<Long>()
+    private val encodeWindow = ArrayDeque<Long>()
+    private val jpegWindow = ArrayDeque<Long>()
+
+    private fun addWindow(w: ArrayDeque<Long>, value: Long) {
+        w.addLast(value)
+        while (w.size > 120) w.removeFirst()
+    }
+
+    private fun avgOf(w: ArrayDeque<Long>): Long {
+        val list = synchronized(this) { w.toList() }
+        return if (list.isEmpty()) 0 else list.average().toLong()
+    }
+
+    /** 模型侧优化:检测输入分辨率(320 基线 / 256 优化)。 */
+    fun setDetectorInputSize(size: Int) {
+        engine.scrfdInputSize = if (size in 160..640 && size % 32 == 0) size else InferenceEngine.DEFAULT_DET_INPUT
+    }
+
+    /** 模型侧优化:检测推理后端(NNAPI 加速 / CPU 基线),返回实际生效的后端。 */
+    fun setDetectorBackend(useNnapi: Boolean): String = engine.setDetectorBackend(useNnapi)
 
     private fun newPool(n: Int): ExecutorService = Executors.newFixedThreadPool(n) { r ->
         Thread(r, "infer-${threadSeq.incrementAndGet()}").apply { isDaemon = true }
@@ -148,6 +172,11 @@ class InferenceCore(context: Context) {
         synchronized(this) {
             latencyWindow.addLast(totalMs)
             while (latencyWindow.size > 120) latencyWindow.removeFirst()
+            addWindow(detectWindow, out.detectMs)
+            if (out.embedMs > 0) addWindow(embedWindow, out.embedMs)
+            if (out.liveMs > 0) addWindow(liveWindow, out.liveMs)
+            if (frame.encodeMs > 0) addWindow(encodeWindow, frame.encodeMs)
+            if (frame.jpeg.isNotEmpty()) addWindow(jpegWindow, frame.jpeg.size.toLong())
         }
         return FrameResult(
             requestId = frame.requestId,
@@ -213,6 +242,11 @@ class InferenceCore(context: Context) {
         semTimeouts.set(0)
         taskTimeouts.set(0)
         latencyWindow.clear()
+        detectWindow.clear()
+        embedWindow.clear()
+        liveWindow.clear()
+        encodeWindow.clear()
+        jpegWindow.clear()
         liveHistory.clear()
     }
 
@@ -251,6 +285,14 @@ class InferenceCore(context: Context) {
         obj.put("p95", pct(0.95))
         obj.put("avg", if (latencies.isEmpty()) 0 else latencies.average().toLong())
         obj.put("loadError", engine.loadError ?: "")
+        // 优化实验指标
+        obj.put("detInput", engine.scrfdInputSize)
+        obj.put("detBackend", engine.detectorBackend)
+        obj.put("detAvg", avgOf(detectWindow))
+        obj.put("embAvg", avgOf(embedWindow))
+        obj.put("liveAvg", avgOf(liveWindow))
+        obj.put("encodeAvg", avgOf(encodeWindow))
+        obj.put("jpegAvg", avgOf(jpegWindow))
         obj.put("threadNames", Thread.getAllStackTraces().keys
             .filter { it.name.startsWith("infer-") }
             .map { it.name }

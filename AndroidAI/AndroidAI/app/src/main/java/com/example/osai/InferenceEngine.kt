@@ -42,7 +42,7 @@ class EngineOutput(
 class InferenceEngine(private val context: Context) {
 
     companion object {
-        private const val SCRFD_INPUT = 320
+        const val DEFAULT_DET_INPUT = 320
         private const val EDGEFACE_SIZE = 112
         private const val LIVENESS_SIZE = 80
         private const val CONF_THRESHOLD = 0.5f
@@ -64,17 +64,46 @@ class InferenceEngine(private val context: Context) {
     var loadError: String? = null
         private set
 
+    /** 模型侧优化开关:检测输入分辨率(320 基线 / 256 优化),必须是 32 的倍数。 */
+    @Volatile
+    var scrfdInputSize: Int = DEFAULT_DET_INPUT
+
+    /** 当前检测会话实际使用的后端:"NNAPI" 或 "CPU"。 */
+    @Volatile
+    var detectorBackend: String = "NNAPI"
+        private set
+
     init {
         try {
-            scrfd = createSession("models/scrfd.onnx", useNnapi = true)
-            edgeface = createSession("models/edgeface.onnx")
-            minifas = createSession("models/minifasnet.onnx")
+            val (scrfdSession, nnapiUsed) = buildSession("models/scrfd.onnx", useNnapi = true)
+            scrfd = scrfdSession
+            detectorBackend = if (nnapiUsed) "NNAPI" else "CPU"
+            edgeface = buildSession("models/edgeface.onnx").first
+            minifas = buildSession("models/minifasnet.onnx").first
         } catch (t: Throwable) {
             loadError = "模型加载失败:${t.javaClass.simpleName}:${t.message}"
         }
     }
 
-    private fun createSession(asset: String, useNnapi: Boolean = false): OrtSession {
+    /**
+     * 模型侧优化:切换检测后端(NNAPI 加速 / 纯 CPU 基线)。
+     * NNAPI 初始化失败时自动回退 CPU,并返回实际生效的后端。
+     */
+    @Synchronized
+    fun setDetectorBackend(useNnapi: Boolean): String {
+        return try {
+            val (session, used) = buildSession("models/scrfd.onnx", useNnapi)
+            scrfd = session
+            detectorBackend = if (used) "NNAPI" else "CPU"
+            detectorBackend
+        } catch (t: Throwable) {
+            loadError = "检测后端切换失败:${t.message}"
+            android.util.Log.w("FaceInference", "切换检测后端失败:${t.message}")
+            detectorBackend
+        }
+    }
+
+    private fun buildSession(asset: String, useNnapi: Boolean = false): Pair<OrtSession, Boolean> {
         val bytes = context.assets.open(asset).use { it.readBytes() }
         if (useNnapi) {
             try {
@@ -83,7 +112,7 @@ class InferenceEngine(private val context: Context) {
                     setSessionLogLevel(ai.onnxruntime.OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR)
                     addNnapi()
                 }
-                return env.createSession(bytes, nnapiOptions)
+                return env.createSession(bytes, nnapiOptions) to true
             } catch (t: Throwable) {
                 android.util.Log.w("FaceInference", "NNAPI 不可用,回退 CPU:${t.message}")
             }
@@ -94,7 +123,7 @@ class InferenceEngine(private val context: Context) {
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             setSessionLogLevel(ai.onnxruntime.OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR)
         }
-        return env.createSession(bytes, options)
+        return env.createSession(bytes, options) to false
     }
 
     /**
@@ -173,7 +202,7 @@ class InferenceEngine(private val context: Context) {
 
     private fun detect(rgb: ByteArray, w: Int, h: Int): List<Detection> {
         val session = scrfd ?: return emptyList()
-        val input = SCRFD_INPUT
+        val input = scrfdInputSize
         val ratio = h.toFloat() / w
         val newW: Int
         val newH: Int

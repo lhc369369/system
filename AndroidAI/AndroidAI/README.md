@@ -109,6 +109,36 @@ CameraX ImageAnalysis (camera-analyzer 线程)
 - NNAPI 只是把 SCRFD 放到加速后端,EdgeFace/MiniFASNet 仍在 CPU。
 - 单进程模式下没有独立推理进程,状态页的"杀死推理进程"不可用。
 
+## 扩展与创新:模型侧 / 系统侧优化实验
+
+状态页「优化实验」区域提供运行时可切换的开关,用于做优化前后对照(基线 / 优化):
+
+| 类别 | 开关 | 基线 | 优化 | 预期效果 |
+|---|---|---|---|---|
+| 模型侧 | 检测输入分辨率 | 320×320 | 256×256 | 检测输入像素减少 36%,检测耗时下降 |
+| 模型侧 | 检测推理后端 | CPU(4 线程) | NNAPI(高通 DSP/GPU) | 检测单帧推理明显加速;不可用时自动回退 CPU |
+| 系统侧 | 上传帧缩放 | 100%(480×640) | 75%(360×480) | JPEG 体积约减 44%,编码与 Binder 传输量下降 |
+| 系统侧 | 推理线程数(已有) | 1 线程 | 2 / 4 线程 | 对照并发度与延迟 |
+
+状态页同时显示各组实验的观测指标(滚动窗口最近 120 帧):
+
+- 检测 / 特征 / 活体 平均耗时(`detAvg` / `embAvg` / `liveAvg`)
+- JPEG 平均字节数(`jpegAvg`)、JPEG 编码平均耗时(`encodeAvg`)
+- 端到端 avg / P50 / P95(`avg` / `p50` / `p95`)
+- 当前生效配置:检测分辨率 `detInput`、检测后端 `detBackend`(实际生效值)
+
+**对照实验步骤**:每次只改一个开关 → 点「清零计数」→ 固定手机、光照、距离,稳定后采集 30–60 秒 → 记录状态页数值 → 重复至少 3 轮 → 换另一个配置重复。详细方案与记录表见 `docs/优化实验说明.md`。
+
+## 本次改动清单(优化实验)
+
+- `InferenceEngine.kt`:检测输入分辨率改为可配置(`scrfdInputSize`,默认 320);新增 `setDetectorBackend()` 在运行时重建 SCRFD 会话(CPU / NNAPI),记录实际生效后端。
+- `InferenceCore.kt`:新增检测分辨率/后端设置入口;增加各阶段耗时、JPEG 大小、编码耗时的滚动均值统计并写入 `debugSnapshot()`。
+- `IFaceInference.aidl` / `FaceInferenceService.kt` / `FaceApi.kt`:新增 `setDetectorInputSize()`、`setDetectorBackend()` 跨进程接口(远程/本地两种实现)。
+- `FaceFrame.kt`:新增 `encodeMs` 字段,把客户端 JPEG 编码耗时随帧带到推理进程统计。
+- `MainActivity.kt`:按设置对上传帧缩放(100% / 75%)并记录编码耗时。
+- `SystemStatusActivity.kt` + `activity_status.xml`:状态页新增“优化实验”按钮组和优化指标显示。
+- `README.md`、`docs/优化实验说明.md`:补充优化说明与实验记录模板。
+
 ## 目录
 
 ```

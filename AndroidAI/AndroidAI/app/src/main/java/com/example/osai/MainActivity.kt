@@ -39,6 +39,8 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val PREFS = "osai"
         const val KEY_SINGLE_PROCESS = "single_process"
+        /** 系统侧优化:上传图像的缩放百分比(100 基线 / 75 优化)。 */
+        const val KEY_UPLOAD_SCALE = "upload_scale_percent"
         private const val JPEG_QUALITY = 90
     }
 
@@ -61,6 +63,8 @@ class MainActivity : AppCompatActivity() {
     private var serviceBound = false
     private var singleProcess = false
     private var recreating = false
+    @Volatile
+    private var uploadScalePercent = 100
 
     private val handler = Handler(Looper.getMainLooper())
     private val frameBusy = AtomicBoolean(false)
@@ -156,8 +160,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        val pref = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_SINGLE_PROCESS, false)
+        val sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        uploadScalePercent = sp.getInt(KEY_UPLOAD_SCALE, 100)
+        val pref = sp.getBoolean(KEY_SINGLE_PROCESS, false)
         if (pref != singleProcess && !recreating) {
             recreating = true
             recreate()
@@ -266,12 +271,16 @@ class MainActivity : AppCompatActivity() {
         try {
             val raw = imageProxy.toBitmap()
             val rotated = rotateBitmap(raw, imageProxy.imageInfo.rotationDegrees)
-            val jpeg = compressJpeg(rotated)
+            val scaled = scaleForUpload(rotated)
+            val e0 = SystemClock.elapsedRealtimeNanos()
+            val jpeg = compressJpeg(scaled)
+            val encodeMs = (SystemClock.elapsedRealtimeNanos() - e0) / 1_000_000
             val frame = FaceFrame(
                 jpeg = jpeg,
                 rotationDegrees = 0,
                 timestampNanos = SystemClock.elapsedRealtimeNanos(),
-                requestId = requestId.incrementAndGet()
+                requestId = requestId.incrementAndGet(),
+                encodeMs = encodeMs
             )
             val t0 = SystemClock.elapsedRealtimeNanos()
             val result = try {
@@ -347,6 +356,15 @@ class MainActivity : AppCompatActivity() {
         if (degrees % 360 == 0) return bitmap
         val matrix = android.graphics.Matrix().apply { postRotate(degrees.toFloat()) }
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+
+    /** 系统侧优化:按比例缩小上传帧,减少 Binder 传输量和跨进程解码开销。 */
+    private fun scaleForUpload(src: Bitmap): Bitmap {
+        val p = uploadScalePercent
+        if (p >= 100) return src
+        val w = (src.width * p / 100).coerceAtLeast(32)
+        val h = (src.height * p / 100).coerceAtLeast(32)
+        return Bitmap.createScaledBitmap(src, w, h, true)
     }
 
     private fun compressJpeg(bitmap: Bitmap): ByteArray {

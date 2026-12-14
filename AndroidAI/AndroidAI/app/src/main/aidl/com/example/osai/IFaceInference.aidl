@@ -23,6 +23,12 @@ interface IFaceInference {
 
     void setThreadCount(int count);
 
+    /** Model-side optimization: detector input resolution (320 baseline / 256 optimized). */
+    void setDetectorInputSize(int size);
+
+    /** Model-side optimization: detector backend (true = NNAPI, false = CPU). Returns the effective backend name. */
+    String setDetectorBackend(boolean useNnapi);
+
     /** One-line status string. */
     String getStatus();
 
